@@ -4,7 +4,9 @@ import MixEnc from './mixEnc'
 import Rc4Md5 from './rc4Md5'
 import AesCTR from './aesCTR'
 
-const cachePasswdOutward = {}
+const cachePasswdOutward = new Map()
+const MAX_CACHE_SIZE = 15
+const CACHE_TIMEOUT = 30 * 60 * 1000 // 30 分钟过期
 
 class FlowEnc {
   constructor(password, encryptType = 'mix', fileSize = 0) {
@@ -28,9 +30,27 @@ class FlowEnc {
     if (encryptType === null) {
       throw new Error('FlowEnc error')
     }
-    cachePasswdOutward[password + encryptType] = this.passwdOutward
+
+    // 添加缓存大小检查
+    const cacheKey = password + encryptType
+    this.addToCache(cacheKey, this.passwdOutward)
+
+    // cachePasswdOutward[password + encryptType] = this.passwdOutward
     this.encryptFlow = encryptFlow
     this.encryptType = encryptType
+  }
+
+  addToCache(key, value) {
+    // 如果缓存已满，删除最早的条目
+    if (cachePasswdOutward.size >= MAX_CACHE_SIZE) {
+      const firstKey = cachePasswdOutward.keys().next().value
+      cachePasswdOutward.delete(firstKey)
+    }
+    
+    cachePasswdOutward.set(key, {
+      value,
+      timestamp: Date.now()
+    })
   }
 
   async setPosition(position) {
@@ -45,21 +65,32 @@ class FlowEnc {
   decryptTransform() {
     return this.encryptFlow.decryptTransform()
   }
+
+  // 修改：添加清理方法
+  static clearCache() {
+    cachePasswdOutward.clear()
+  }
+
+  static clearExpiredCache() {
+    const now = Date.now()
+    for (const [key, cached] of cachePasswdOutward.entries()) {
+      if (now - cached.timestamp > CACHE_TIMEOUT) {
+        cachePasswdOutward.delete(key)
+      }
+    }
+  }
 }
 
 FlowEnc.getPassWdOutward = function (password, encryptType) {
-  const passwdOutward = cachePasswdOutward[password + encryptType]
-  if (passwdOutward) {
-    return passwdOutward
+  FlowEnc.clearExpiredCache() // 定期清理过期缓存
+
+  const cached = cachePasswdOutward.get(password + encryptType)
+  if (cached) {
+    return cached.value
   }
+  
   const flowEnc = new FlowEnc(password, encryptType, 1)
   return flowEnc.passwdOutward
 }
-
-// const flowEnc = new FlowEnc('abc1234')
-// const encode = flowEnc.encodeData('测试的明文加密1234￥%#')
-// const decode = flowEnc.decodeData(encode)
-// console.log('@@@decode', encode, decode.toString())
-// console.log(new FlowEnc('e10adc3949ba56abbe5be95ff90a8636'))
 
 export default FlowEnc
