@@ -39,6 +39,7 @@ class MixEnc {
     }
     this.encode = encode
     this.decode = Buffer.from(decode)
+    this.encodeLength = encode.length
     // console.log('@encode:', this.encode.toString('hex'))
     // console.log('@decode:', this.decode.toString('hex'))
   }
@@ -46,7 +47,9 @@ class MixEnc {
   // MD5
   md5(content) {
     const md5 = crypto.createHash('md5')
-    return md5.update(this.passwdOutward + content).digest('hex')
+    md5.update(this.passwdOutward)
+    md5.update(content)
+    return md5.digest('hex')
   }
 
   async setPositionAsync() {
@@ -56,6 +59,7 @@ class MixEnc {
   // 加密流转换
   encryptTransform() {
     return new Transform({
+      highWaterMark: 64 * 1024,
       // 匿名函数确保this是指向 FlowEnc
       transform: (chunk, encoding, next) => {
         next(null, this.encodeData(chunk))
@@ -66,6 +70,7 @@ class MixEnc {
   decryptTransform() {
     // 解密流转换，不能单实例
     return new Transform({
+      highWaterMark: 64 * 1024,
       transform: (chunk, encoding, next) => {
         // this.push()  用push也可以
         next(null, this.decodeData(chunk))
@@ -75,19 +80,25 @@ class MixEnc {
 
   // 加密方法
   encodeData(data) {
-    data = Buffer.from(data)
-    for (let i = data.length; i--; ) {
-      data[i] ^= this.encode[data[i] % 32]
+    const result = Buffer.from(data)
+    for (let i = result.length; i--; ) {
+      result[i] ^= this.encode[result[i] % this.encodeLength]
     }
-    return data
+    return result
   }
 
   // 解密方法
   decodeData(data) {
-    for (let i = data.length; i--; ) {
-      data[i] ^= this.decode[data[i] % 32]
+    const result = Buffer.from(data)
+    for (let i = result.length; i--; ) {
+      result[i] ^= this.decode[result[i] % this.encodeLength]
     }
-    return data
+    return result
+  }
+
+  // 添加清理方法
+  destroy() {
+    
   }
 }
 
