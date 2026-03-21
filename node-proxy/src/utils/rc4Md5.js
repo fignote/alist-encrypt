@@ -85,9 +85,14 @@ class Rc4Md5 {
   // 加密流转换
   encryptTransform() {
     return new Transform({
+      highWaterMark: 64 * 1024,
       // use anonymous func make sure `this` point to rc4
       transform: (chunk, encoding, next) => {
-        next(null, this.encrypt(chunk))
+        try {
+          next(null, this.encrypt(chunk))
+        } catch (err) {
+          next(err)
+        }
       },
     })
   }
@@ -95,24 +100,29 @@ class Rc4Md5 {
   decryptTransform() {
     // 解密流转换，不能单实例
     return new Transform({
+      highWaterMark: 64 * 1024,
       transform: (chunk, encoding, next) => {
-        // this.push()  用push也可以
-        next(null, this.encrypt(chunk))
+        try {
+          next(null, this.encrypt(chunk))
+        } catch (err) {
+          next(err)
+        }
       },
     })
   }
 
   // 初始化长度，因为有一些文件下载 Range: bytes=3600-5000
   PRGAExcute(plainBuffer) {
+    const result = Buffer.from(plainBuffer)
     let { sbox: S, i, j } = this
-    for (let k = 0; k < plainBuffer.length; k++) {
+    for (let k = 0; k < result.length; k++) {
       i = (i + 1) % 256
       j = (j + S[i]) % 256
       // swap
       const temp = S[i]
       S[i] = S[j]
       S[j] = temp
-      plainBuffer[k] ^= S[(S[i] + S[j]) % 256]
+      result[k] ^= S[(S[i] + S[j]) % 256]
       if (++this.position % segmentPosition === 0) {
         // reset sbox initKSA
         this.resetKSA()
@@ -124,7 +134,7 @@ class Rc4Md5 {
     // save the i,j
     this.i = i
     this.j = j
-    return plainBuffer
+    return result
   }
 
   PRGAExecPostion(plainLen) {
@@ -160,6 +170,11 @@ class Rc4Md5 {
     }
     this.i = 0
     this.j = 0
+  }
+
+  // 添加清理方法
+  destroy() {
+
   }
 }
 
