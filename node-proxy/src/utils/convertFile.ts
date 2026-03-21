@@ -40,7 +40,7 @@ export async function encryptFile(
     encPath = path.join(process.cwd(), encPath)
   }
   outPath = outPath || path.join(process.cwd(), 'outFile', Date.now().toString())
-  console.log('you input:', password, encType, enc, encPath)
+
   if (!fs.existsSync(encPath)) {
     console.log('you input filePath is not exists ')
     return
@@ -55,13 +55,23 @@ export async function encryptFile(
   if (!fs.existsSync(tempDir)) {
     mkdirp.sync(tempDir)
   }
+
+  // 修改：使用队列控制并发，减少到 10-15 个
+  const CONCURRENT_LIMIT = 10
   let promiseArr = []
+
   for (const fileInfo of allFilePath) {
     const { filePath, size } = fileInfo
+
+    if (size === 0) {
+      continue
+    }
+
     let relativePath = filePath.substring(encPath.length)
     const fileName = path.basename(relativePath),
       ext = path.extname(relativePath),
       childPath = path.dirname(relativePath)
+    
     if (enc === 'enc' && encName) {
       const newFileName = encodeName(password, encType, fileName) + ext
       relativePath = path.join(childPath, newFileName)
@@ -72,34 +82,49 @@ export async function encryptFile(
         relativePath = path.join(childPath, newFileName)
       }
     }
+
     const outFilePath = path.join(outPath, relativePath)
     const outFilePathTemp = path.join(tempDir, relativePath)
     mkdirp.sync(path.dirname(outFilePathTemp))
     mkdirp.sync(path.dirname(outFilePath))
-    // 开始加密
-    if (size === 0) {
-      continue
-    }
-    const flowEnc = new FlowEnc(password, encType, size)
-    // console.log('@@outFilePath', outFilePath, encType, size)
-    const writeStream = fs.createWriteStream(outFilePathTemp)
-    const readStream = fs.createReadStream(filePath)
+
+    // 开始加密/解密
     const promise = new Promise<void>((resolve, reject) => {
-      readStream.pipe(enc === 'enc' ? flowEnc.encryptTransform() : flowEnc.decryptTransform()).pipe(writeStream)
-      readStream.on('end', () => {
+      const flowEnc = new FlowEnc(password, encType, size)
+      const writeStream = fs.createWriteStream(outFilePathTemp)
+      const readStream = fs.createReadStream(filePath)
+
+      // 添加错误处理和完整的流监听
+      readStream.on('error', reject)
+      writeStream.on('error', reject)
+
+      readStream
+        .pipe(enc === 'enc' ? flowEnc.encryptTransform() : flowEnc.decryptTransform())
+        .pipe(writeStream)
+
+      writeStream.on('finish', () => {
         console.log('@@finish filePath', filePath, outFilePathTemp)
         fs.renameSync(outFilePathTemp, outFilePath)
+        if (flowEnc.encryptFlow?.destroy) {
+          flowEnc.encryptFlow.destroy()
+        }
         resolve()
       })
+
+      writeStream.on('error', reject)
+      flowEnc.encryptFlow.destroy?.()
     })
+
     promiseArr.push(promise)
-    if (promiseArr.length > 50) {
+
+    if (promiseArr.length > CONCURRENT_LIMIT) {
       await Promise.all(promiseArr)
       promiseArr = []
     }
   }
   await Promise.all(promiseArr)
   fs.rmSync(tempDir, { recursive: true })
+  FlowEnc.clearCache()
   console.log('@@all finish', ((Date.now() - start) / 1000).toFixed(2) + 's')
   clearInterval(interval)
 }
